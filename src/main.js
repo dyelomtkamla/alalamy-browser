@@ -64,6 +64,9 @@ if (SMOKE_TEST) app.setPath('userData', fs.mkdtempSync(path.join(require('os').t
 
 // ---------- تخزين بسيط بملفات JSON داخل مجلد بيانات المستخدم ----------
 const dataDir = () => app.getPath('userData');
+// استيراد بيانات من جهاز تاني: الملفات بتتحط مكانها قبل ما أي حاجة تتقري
+const transfer = require('./transfer');
+try { transfer.applyPendingFiles(dataDir()); } catch (err) { console.error('import', err); }
 function readJSON(name, fallback) {
   try { return JSON.parse(fs.readFileSync(path.join(dataDir(), name), 'utf8')); }
   catch { return fallback; }
@@ -1144,6 +1147,7 @@ ipcMain.handle('perm:set', (_e, host, key, value) => {
 
 // الملء التلقائي، الإشارات المخفية، قائمة القراءة + أدوات الصفحة الرئيسية
 require('./autofill').setup({ ipcMain, readJSON, writeJSON, encrypt, decrypt, sendUI, partitionOfWebContents, shell, safeOrigin, store, BrowserWindow });
+transfer.setup({ ipcMain, app, dialog, session, encrypt, decrypt, flush: () => { persistSession(true); return flushSessions(); }, getWindow: () => win, sendUI, dataDir });
 require('./widgets').setup({ ipcMain, net, readJSON, writeJSON, app, path, fs, downloader });
 
 // ---------- واجهة برمجية للواجهة الرسومية ----------
@@ -2032,7 +2036,9 @@ app.on('second-instance', (_e, argv) => {
   if (url) sendUI('open-tab', { url });
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // كوكيز الاستيراد (تسجيلات الدخول) قبل ما أي صفحة تفتح
+  try { await transfer.applyPendingCookies(dataDir(), session); } catch (err) { console.error('import cookies', err); }
   loadStore();
   i18n.setup({ userData: dataDir(), translator });
   i18n.setLang(store.settings.uiLang || 'ar');

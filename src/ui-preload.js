@@ -3,7 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const invoke = (ch) => (...args) => ipcRenderer.invoke(ch, ...args);
-const listeners = ['open-tab', 'shortcut', 'pw:prompt', 'downloads:update', 'translate-selection', 'select-tab-wc', 'close-tab-wc', 'window:state', 'video:open', 'video:sniffed', 'clients:changed', 'platforms:changed', 'client:open-sites', 'session:restore', 'perm:prompt', 'af:prompt', 'ext:sidepanel', 'ext:sidepanel-close', 'devtools:open', 'i18n:changed'];
+const listeners = ['open-tab', 'shortcut', 'pw:prompt', 'downloads:update', 'translate-selection', 'select-tab-wc', 'close-tab-wc', 'window:state', 'video:open', 'video:sniffed', 'clients:changed', 'platforms:changed', 'client:open-sites', 'session:restore', 'perm:prompt', 'af:prompt', 'ext:sidepanel', 'ext:sidepanel-close', 'devtools:open', 'i18n:changed', 'transfer:progress'];
 
 // شريط أزرار إضافات كروم <browser-action-list>
 try { require('electron-chrome-extensions/browser-action').injectBrowserAction(); } catch (err) { console.error(err); }
@@ -132,6 +132,10 @@ contextBridge.exposeInMainWorld('api', {
   adhanPrepare: invoke('adhan:prepare'),
   adhanFile: invoke('adhan:file'),
   adhanPick: invoke('adhan:pick'),
+  exportData: invoke('transfer:export'),
+  pickBackup: invoke('transfer:pick'),
+  importData: invoke('transfer:import'),
+  importResult: invoke('transfer:result'),
   on: (channel, fn) => {
     if (listeners.includes(channel)) ipcRenderer.on(channel, (_e, data) => fn(data));
   },

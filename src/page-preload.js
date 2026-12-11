@@ -719,130 +719,67 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 
 // ---------------- تخطي إعلانات يوتيوب ----------------
-// بيشيل الإعلانات من بيانات الفيديو قبل ما المشغّل يشوفها، ولو إعلان ظهر برضه
-// بيكتم صوته ويخلّصه في لحظة ويدوس «تخطي» لوحده.
-const YT_SHIELD = `(() => {
-  if (window.__alalamyYT) return; window.__alalamyYT = 1;
-  // 1.19.3: مابقيناش نشيل الإعلانات من بيانات الفيديو: يوتيوب بقى بيكشف ده ويطلع رسالة «أدوات حظر الإعلانات».
-  // بدل كده الإعلان بيتحمّل عادي وبيتخطّى في لحظة وهو مكتوم (زي ما تكون دست «تخطي» بنفسك).
-  // 1.20.1: اتشال تعديل Promise.prototype.then (كان بيتقري «function () { [native code] }» من غير اسم then)
-  // اختبار على جهاز حقيقي: يوتيوب كان بيرجّع للفيديو حالة ERROR برسالة «أدوات حظر الإعلانات» من أول تحميل للصفحة.
-  // لو الرسالة ظهرت برضه: نقفلها ونكمّل الفيديو، ولو الفيديو اتقفل بشاشة الخطأ بتاعتها نعيد تحميله
-  const killWall = () => {
-    const w = document.querySelector('ytd-enforcement-message-view-model');
-    if (w) {
-      const dlg = w.closest('tp-yt-paper-dialog'); if (dlg) dlg.remove(); else w.remove();
-      const bd = document.querySelector('tp-yt-iron-overlay-backdrop'); if (bd) bd.remove();
-      document.body && document.body.style.removeProperty('overflow');
-      const v = document.querySelector('#movie_player video'); if (v && v.paused) v.play().catch(() => {});
-    }
-    const p = document.getElementById('movie_player');
-    const pr = p && p.getPlayerResponse && p.getPlayerResponse();
-    const err = pr && pr.playabilityStatus;
-    // يوتيوب قفل الفيديو بسبب المانع (ERROR + enforcementMessage): المشغّل بيفضل أسود لإن الرسالة متخبية،
-    // فبنعلّم الصفحة والـ preload بيظهر شريط فيه «شغّل الفيديو بالإعلانات» و«إعادة المحاولة»
-    const es = err ? JSON.stringify(err.errorScreen || {}) : '';
-    const walled = !!err && err.status !== 'OK' && (es.includes('enforcementMessageViewModel') || es.includes('answer/3037019'));
-    const root = document.documentElement;
-    if (walled) { const id = (pr.videoDetails && pr.videoDetails.videoId) || '1'; if (root.getAttribute('data-alalamy-ytblock') !== id) root.setAttribute('data-alalamy-ytblock', id); }
-    else if (err && root.hasAttribute('data-alalamy-ytblock')) root.removeAttribute('data-alalamy-ytblock');
-    if (err && err.status === 'UNPLAYABLE' && es.includes('answer/3037019') && !p.__alalamyRetry) {
-      p.__alalamyRetry = 1;
-      try { p.loadVideoById(pr.videoDetails.videoId, (pr.playerConfig && pr.playerConfig.playbackStartConfig && pr.playerConfig.playbackStartConfig.startSeconds) || 0); } catch (e) {}
-      setTimeout(() => { p.__alalamyRetry = 0; }, 8000);
-    }
-  };
-  setInterval(killWall, 700);
-  // 1.20.0: الفيديو كان ساعات يعلّق: يوتيوب بقى بيدمج الإعلان جوه نفس ملف الفيديو (SSAI)، فالقفز لآخر «الإعلان»
-  // كان بيقفز لآخر الفيديو كله، أو الـ class بتاع الإعلان بيفضل ثانية بعد ما الفيديو الأصلي يبدأ فنسرّعه هو.
-  // دلوقتي: بنكتم ونسرّع بس، والقفز لآخر الإعلان مرة واحدة ولو الإعلان ملف قصير لوحده، وبعده نرجّع كل حاجة زي ما كانت.
-  let saved = null, jumped = '';
-  const adUI = (p) => !!p.querySelector('.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytp-ad-preview-container, .ytp-ad-text, .ytp-ad-skip-button-container, .ytp-skip-ad-button, .ytp-ad-persistent-progress-bar-container, .ytp-ad-duration-remaining');
-  const skip = () => {
-    const p = document.querySelector('#movie_player, .html5-video-player');
-    const v = p && p.querySelector('video');
-    if (!v) return;
-    const inAd = (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting')) && adUI(p);
-    if (inAd) {
-      if (!saved) saved = { muted: v.muted, rate: v.playbackRate > 4 ? 1 : (v.playbackRate || 1) };
-      v.muted = true;
-      try { if (v.playbackRate < 8) v.playbackRate = 8; } catch (e) {}
-      const b = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button, .ytp-ad-skip-button-container button');
-      if (b) { b.click(); return; }
-      // ملف إعلان منفصل وقصير: نقفز لآخره مرة واحدة بس (مش جوه الفيديو الأصلي)
-      const key = (v.currentSrc || v.src || '') + '|' + Math.round(v.duration || 0);
-      let len = 0; try { len = p.getDuration ? p.getDuration() : 0; } catch (e) {}
-      const separate = isFinite(v.duration) && v.duration > 0 && v.duration <= 75 && (!len || Math.abs(len - v.duration) < 2);
-      if (separate && jumped !== key && v.currentTime < v.duration - 1) { jumped = key; v.currentTime = Math.max(0, v.duration - 0.3); }
-    } else {
-      if (saved) { v.muted = saved.muted; try { v.playbackRate = saved.rate; } catch (e) {} saved = null; }
-      // لو الفيديو الأصلي فضل متسرّع من إعلان قبله (تنقّل بين الفيديوهات)
-      else if (v.playbackRate > 4) { try { v.playbackRate = 1; } catch (e) {} }
-    }
-  };
-  // الفيديو واقف من غير سبب (بيحمّل على طول ومش بيتحرك): نزقّه، ولو فضل واقف نعيد تحميله من نفس الثانية
-  let lastT = -1, stuckSince = 0, nudges = 0, stuckVid = '';
-  setInterval(() => {
-    const p = document.querySelector('#movie_player');
-    const v = p && p.querySelector('video');
-    if (!v || document.hidden) { stuckSince = 0; return; }
-    const ad = p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting');
-    let st = -1; try { st = p.getPlayerState ? p.getPlayerState() : -1; } catch (e) {}
-    let id = ''; try { id = (p.getVideoData && p.getVideoData().video_id) || ''; } catch (e) {}
-    if (id !== stuckVid) { stuckVid = id; nudges = 0; }
-    const waiting = !v.paused && !v.ended && (st === 3 || st === -1 || v.readyState < 3);
-    if (!waiting || v.seeking || Math.abs(v.currentTime - lastT) > 0.05) { lastT = v.currentTime; stuckSince = 0; return; }
-    if (!stuckSince) { stuckSince = Date.now(); return; }
-    const secs = (Date.now() - stuckSince) / 1000;
-    if (secs > 5 && nudges === 0) { nudges = 1; stuckSince = Date.now(); try { v.currentTime = v.currentTime + 0.05; } catch (e) {} }
-    else if (secs > 6 && nudges === 1 && id && !ad) { nudges = 2; stuckSince = Date.now(); try { p.loadVideoById(id, Math.max(0, (p.getCurrentTime && p.getCurrentTime()) || v.currentTime)); } catch (e) {} }
-  }, 1000);
-  setInterval(skip, 150);
-  // أول ما الإعلان يبدأ (المشغّل بياخد class ad-showing) نتخطاه على طول من غير ما نستنى
-  const watchPlayer = () => {
-    const p = document.querySelector('#movie_player');
-    if (!p || p.__alalamyObs) return;
-    p.__alalamyObs = 1;
-    new MutationObserver(skip).observe(p, { attributes: true, attributeFilter: ['class'] });
-  };
-  setInterval(watchPlayer, 1000);
-})();`;
-const YT_CSS = `#player-ads, #masthead-ad, ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-banner-promo-renderer,
-ytd-promoted-sparkles-web-renderer, ytd-promoted-video-renderer, ytd-display-ad-renderer, ytd-companion-slot-renderer,
-ytd-action-companion-ad-renderer, ytd-statement-banner-renderer, ytd-rich-item-renderer:has(> #content > ytd-ad-slot-renderer),
-.ytp-ad-overlay-container, .ytp-ad-image-overlay, .ytp-ad-text-overlay, .video-ads.ytp-ad-module > .ytp-ad-player-overlay-layout__ad-info-container,
-ytm-promoted-sparkles-web-renderer, ytm-companion-ad-renderer, ytm-ad-slot-renderer, ad-slot-renderer, ytm-promoted-video-renderer,
-tp-yt-paper-dialog:has(ytd-enforcement-message-view-model), ytd-enforcement-message-view-model
-{ display: none !important; }`;
+// 1.21.1 (اختبار حي على جهاز المستخدم بحساب جوجل، 2026-12-11): يوتيوب كان بيقفل الفيديو («تخالف أدوات حظر الإعلانات»)
+// بسبب أي حاجة من دول: إخفاء أماكن الإعلانات بـ CSS، أو تسريع/قفز الإعلان. وفي التصفح المتخفي (من غير حساب) ماكانش بيكشف.
+// جرّبنا كل جزء لوحده: من غير CSS ومن غير تسريع الفيديو اشتغل والإعلان اتخطّى. فدلوقتي:
+// - الدرع شغال في «العالم المعزول» بتاع الـ preload بس (مفيش أي سكربت بيتحقن في الصفحة ولا متغيرات ولا تعديل دوال).
+// - الإعلان بيتكتم صوته، وزرار «تخطي» بيتداس لوحده أول ما يظهر. مفيش تسريع ولا قفز ولا إخفاء عناصر.
 if (/(^|\.)youtube\.com$/.test(location.hostname)) {
   let on = true;
   try { on = ipcRenderer.sendSync('adblock:active', location.href); } catch { /* ignore */ }
   if (on) {
-    try { require('electron').webFrame.executeJavaScript(YT_SHIELD); } catch { /* ignore */ }
-    const addCss = () => {
-      const st = document.createElement('style');
-      st.textContent = YT_CSS;
-      (document.head || document.documentElement).appendChild(st);
+    const player = () => document.querySelector('#movie_player, .html5-video-player');
+    const isAd = (p) => p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting');
+    const adUI = (p) => !!p.querySelector('.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytp-ad-preview-container, .ytp-ad-text, .ytp-ad-skip-button-container, .ytp-skip-ad-button, .ytp-ad-persistent-progress-bar-container, .ytp-ad-duration-remaining');
+    // الإعلان: نكتمه وندوس «تخطي» أول ما يظهر، ونرجّع الصوت بعده
+    let saved = null;
+    const skip = () => {
+      const p = player();
+      const v = p && p.querySelector('video');
+      if (!v) return;
+      if (isAd(p) && adUI(p)) {
+        if (!saved) saved = { muted: v.muted };
+        v.muted = true;
+        const b = p.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button, .ytp-ad-skip-button-container button');
+        if (b) b.click();
+      } else if (saved) { v.muted = saved.muted; saved = null; }
     };
-    if (document.documentElement) addCss(); else window.addEventListener('DOMContentLoaded', addCss);
-    // عدّاد الدرع: كل إعلان فيديو اتخطّى + كل مكان إعلان اتخفى في الصفحة
-    const seen = new WeakSet();
+    setInterval(skip, 150);
+    let watched = null;
+    setInterval(() => {
+      const p = player();
+      if (!p || p === watched) return;
+      watched = p;
+      new MutationObserver(skip).observe(p, { attributes: true, attributeFilter: ['class'] });
+    }, 1000);
+    // الفيديو واقف وبيحمّل على طول من غير ما يتحرك: نزقّه شوية
+    let lastT = -1, stuckSince = 0;
+    setInterval(() => {
+      const p = player();
+      const v = p && p.querySelector('video');
+      if (!v || document.hidden || isAd(p)) { stuckSince = 0; return; }
+      const waiting = !v.paused && !v.ended && v.readyState < 3;
+      if (!waiting || v.seeking || Math.abs(v.currentTime - lastT) > 0.05) { lastT = v.currentTime; stuckSince = 0; return; }
+      if (!stuckSince) { stuckSince = Date.now(); return; }
+      if (Date.now() - stuckSince > 6000) { stuckSince = Date.now(); try { v.currentTime = v.currentTime + 0.05; } catch { /* ignore */ } }
+    }, 1000);
+    // عدّاد الدرع: كل إعلان فيديو اتخطّى
     let inAd = false;
     setInterval(() => {
       let n = 0;
-      const p = document.querySelector('#movie_player');
-      const ad = !!(p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting')));
+      const p = player();
+      const ad = !!(p && isAd(p));
       if (ad && !inAd) n++;
       inAd = ad;
-      try { for (const x of document.querySelectorAll(YT_CSS.replace(/\{[^}]*\}/, ''))) if (!seen.has(x)) { seen.add(x); n++; } } catch { /* ignore */ }
       if (n) ipcRenderer.send('adblock:yt-count', Math.min(n, 50));
     }, 1000);
-    // شريط لما يوتيوب يقفل الفيديو بسبب المانع (بدل شاشة سودا من غير أي رسالة)
+    // لو يوتيوب قفل الفيديو برضه بسبب المانع: شريط فيه «شغّل الفيديو بالإعلانات» بدل شاشة سودا
+    const walled = () => !!document.querySelector('ytd-enforcement-message-view-model, #movie_player .ytp-error a[href*="3037019"], #movie_player .ytp-error-content-wrap-reason a[href*="3037019"]');
     let bar = null, barFor = '';
     setInterval(() => {
-      const id = document.documentElement && document.documentElement.getAttribute('data-alalamy-ytblock');
-      if (!id) { if (bar) { bar.remove(); bar = null; } barFor = ''; return; }
+      if (!walled()) { if (bar) { bar.remove(); bar = null; } barFor = ''; return; }
       if (bar && bar.isConnected) return;
+      const id = location.href;
       if (barFor === id) return; // المستخدم قفل الشريط للفيديو ده
       barFor = id;
       const host = document.createElement('div');

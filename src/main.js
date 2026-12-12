@@ -57,7 +57,12 @@ app.userAgentFallback = pageUA;
 // مواقع بترفض أي هوية فيها كلمة Electron (سناب شات ويب: «Browser not supported») — بنديها هوية كروم العادية
 const CHROME_ONLY_HOSTS = /(^|\.)(snapchat\.com|snap\.com)$/i;
 const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
-const uaFor = (u) => CHROME_ONLY_HOSTS.test(hostOf(u)) ? cleanUA : pageUA;
+// 1.22.0: يوتيوب بنسخة الموبايل (m.youtube.com) لما مانع الإعلانات شغال: نسخة الكمبيوتر من يوتيوب بتكشف أي منع للإعلانات
+// وبتقفل الفيديو، أما نسخة الموبايل فبتسمح بشيل الإعلانات من بيانات الفيديو (نفس اللي شغال في تطبيق أندرويد).
+const MOBILE_UA = cleanUA.replace(/\([^)]*\)/, '(Linux; Android 10; K)').replace(/ Safari\//, ' Mobile Safari/');
+const YT_MOBILE_HOST = /^(www\.|m\.)?youtube\.com$/i;
+const ytMobile = (u) => YT_MOBILE_HOST.test(hostOf(u)) && !!(store.settings && store.settings.ytMobile !== false) && adblock.activeFor(u);
+const uaFor = (u) => ytMobile(u) ? MOBILE_UA : CHROME_ONLY_HOSTS.test(hostOf(u)) ? cleanUA : pageUA;
 
 const SMOKE_TEST = process.argv.includes('--smoke-test');
 if (SMOKE_TEST) app.setPath('userData', fs.mkdtempSync(path.join(require('os').tmpdir(), 'alalamy-smoke-')));
@@ -314,6 +319,11 @@ function setupSession(partition) {
     const h = details.requestHeaders;
     const want = uaFor(details.url);
     if (h['User-Agent'] && h['User-Agent'] !== want && (want === cleanUA || h['User-Agent'] === cleanUA)) h['User-Agent'] = want;
+    // يوتيوب موبايل: نفس هوية الموبايل في Client Hints كمان
+    if (h['User-Agent'] === MOBILE_UA) {
+      for (const k of Object.keys(h)) if (/^sec-ch-ua-(mobile|platform)$/i.test(k)) delete h[k];
+      h['Sec-CH-UA-Mobile'] = '?1'; h['Sec-CH-UA-Platform'] = '"Android"';
+    }
     // «عدم التتبع» زي كروم وفايرفوكس: بنبعت DNT و Sec-GPC لو المستخدم مفعّلها
     if (store.settings.doNotTrack) { h['DNT'] = '1'; h['Sec-GPC'] = '1'; }
     const al = acceptLangs();
@@ -725,9 +735,12 @@ function setupGuest(guest) {
   });
   guest.on('did-start-navigation', (_e, url, _inPlace, isMainFrame) => { if (isMainFrame) fixUA(url); });
   guest.on('did-navigate', (_e, url) => {
-    if (!CHROME_ONLY_HOSTS.test(hostOf(url))) return;
+    const mob = ytMobile(url);
+    if (!mob && !CHROME_ONLY_HOSTS.test(hostOf(url))) return;
     guest.executeJavaScript('navigator.userAgent').then((ua) => {
-      if (/Electron\//.test(ua) && !guest.__uaReload) { guest.__uaReload = true; guest.reload(); }
+      const wrong = mob ? !/Android/.test(ua) : /Electron\//.test(ua);
+      if (wrong && !guest.__uaReload) { guest.__uaReload = true; fixUA(url); guest.reload(); }
+      else if (!wrong) guest.__uaReload = false;
     }).catch(() => {});
   });
   // تشغيل الصوت في الخلفية: التبويب اللي بيشغل صوت مايتبطّأش لما النافذة تتصغر أو التبويب يستخبى
